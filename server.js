@@ -25,14 +25,15 @@ const usage=new Map();
 app.post('/api/generate',auth,async(req,res)=>{
  const {topic,language,count}=req.body;const n=Number(count);
  if(typeof topic!=='string'||!topic.trim()||topic.length>500||!Number.isInteger(n)||n<3||n>20||!['uz','ru','en'].includes(language))return res.status(400).json({error:'Invalid input'});
- if(!process.env.OPENAI_API_KEY)return res.status(503).json({error:'AI key not configured'});
+ if(!process.env.GEMINI_API_KEY)return res.status(503).json({error:'AI key not configured'});
  const id=req.user.id;const day=new Date().toISOString().slice(0,10);const key=id+':'+day;
  if((usage.get(key)||0)>=5)return res.status(429).json({error:'Daily limit reached'});
  usage.set(key,(usage.get(key)||0)+1);
  try{
- const r=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model:process.env.OPENAI_MODEL||'gpt-4o-mini',response_format:{type:'json_object'},messages:[{role:'system',content:'Create a factual presentation. Return JSON object with slides array, each slide has title and bullets (3 to 5 short strings). Do not invent statistics. Follow requested language and slide count.'},{role:'user',content:JSON.stringify({topic,language,count:n})}]}),signal:AbortSignal.timeout(90000)});
- if(!r.ok)throw Error('AI provider error');
- const j=await r.json();const slides=validate(JSON.parse(j.choices[0].message.content).slides);
+ const model=process.env.GEMINI_MODEL||'gemini-3.5-flash-lite';
+ const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',headers:{'x-goog-api-key':process.env.GEMINI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:'Create a factual presentation. Return a JSON object with slides array, each slide has title and bullets (3 to 5 short strings). Do not invent statistics. Follow requested language and slide count. '+JSON.stringify({topic,language,count:n})}]}],generationConfig:{responseMimeType:'application/json'}}),signal:AbortSignal.timeout(90000)});
+ if(!r.ok)throw Error('Gemini provider error');
+ const j=await r.json();const raw=j.candidates[0].content.parts.filter(p=>!p.thought).map(p=>p.text||'').join('');const slides=validate(JSON.parse(raw).slides);
  res.json({slides});
  }catch(e){usage.set(key,Math.max(0,(usage.get(key)||1)-1));res.status(502).json({error:'AI generation failed; try again.'})}
 });
